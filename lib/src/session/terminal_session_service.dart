@@ -128,6 +128,45 @@ final class TerminalSession implements TerminalEventSource {
 
   HostedTerminalInfo get info => _record.snapshot();
 
+  /// Copy the complete retained byte history through the current output
+  /// sequence, without attaching a controller or entering an observer queue.
+  ///
+  /// A consumer may synchronously registerHandler(afterSequence: lastSequence)
+  /// immediately after this call to observe later output without a race.
+  /// An evicted prefix is returned as an explicit inclusive gap. The returned
+  /// events own their bytes independently of the service's retained frames.
+  List<TerminalStreamEvent> readHistory({int afterSequence = 0}) {
+    if (_service.isClosed || _record.terminated) {
+      throw StateError('Terminal is not active: $terminalId');
+    }
+    final last = _record.lastOutputSequence;
+    if (afterSequence < 0 || afterSequence > last) {
+      throw RangeError.range(afterSequence, 0, last, 'afterSequence');
+    }
+    final events = <TerminalStreamEvent>[];
+    final first = _record.retained.isEmpty
+        ? last + 1
+        : _record.retained.first.sequence;
+    if (afterSequence + 1 < first) {
+      events.add(TerminalStreamEvent.gap(
+        terminalId: terminalId,
+        fromSequence: afterSequence + 1,
+        toSequence: first - 1,
+      ));
+    }
+    for (final frame in _record.retained) {
+      if (frame.sequence > afterSequence) {
+        events.add(TerminalStreamEvent.output(
+          terminalId: terminalId,
+          sequence: frame.sequence,
+          bytes: frame.bytes,
+          replayed: true,
+        ));
+      }
+    }
+    return List.unmodifiable(events);
+  }
+
   @override
   TerminalHandlerRegistration registerHandler({
     TerminalStateCallback? onTerminalState,

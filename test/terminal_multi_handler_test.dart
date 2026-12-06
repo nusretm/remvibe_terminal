@@ -140,6 +140,64 @@ void main() {
     await session.unregisterHandler(token);
   });
 
+  test('readHistory copies retained bytes and reports only actual eviction',
+      () async {
+    final attachment = service.newTerminal(sessionId: 's', commandLine: 'cmd');
+    await attachment.detach();
+    processes.single.emit('aa');
+    processes.single.emit('bb');
+    processes.single.emit('cc');
+    await _flush();
+    final session = service.findTerminal('s')!;
+    final history = session.readHistory();
+    expect(history.map((e) => e.sequence), [1, 2, 3]);
+    expect(history.first.isGap, isTrue);
+    expect(history.skip(1).map((e) => utf8.decode(e.bytes)), ['bb', 'cc']);
+    history[1].bytes[0] = 0;
+    expect(utf8.decode(session.readHistory(afterSequence: 1).first.bytes), 'bb');
+    expect(session.readHistory(afterSequence: 3), isEmpty);
+    expect(() => session.readHistory(afterSequence: 4), throwsRangeError);
+    final live = <TerminalStreamEvent>[];
+    final registration = session.registerHandler(
+      afterSequence: history.last.sequence,
+      onTerminalStream: (_, event) => live.add(event),
+    );
+    processes.single.emit('d');
+    await _flush();
+    expect(live.single.sequence, 4);
+    expect(live.single.replayed, isFalse);
+    await session.unregisterHandler(registration);
+  });
+
+  test('readHistory bypasses the bounded asynchronous observer queue', () async {
+    await service.close();
+    service = TerminalSessionService.withFactory(
+      maximumReplayBytes: 4096,
+      sweepInterval: const Duration(days: 1),
+      processFactory: ({
+        required commandLine,
+        required columns,
+        required rows,
+        required maximumBufferBytes,
+      }) {
+        final fake = _FakeTerminalProcess(100);
+        processes.add(fake);
+        return fake;
+      },
+    );
+    final attachment = service.newTerminal(sessionId: 's', commandLine: 'cmd');
+    await attachment.detach();
+    for (var i = 0; i < 200; i++) {
+      processes.single.emit('x');
+    }
+    await _flush();
+    final history = service.findTerminal('s')!.readHistory();
+    expect(history, hasLength(200));
+    expect(history.every((event) => !event.isGap && event.replayed), isTrue);
+    expect(history.map((event) => event.sequence),
+        List.generate(200, (i) => i + 1));
+  });
+
   test('register replay is before live output with no subscription race',
       () async {
     service.newTerminal(sessionId: 's', commandLine: 'cmd');
