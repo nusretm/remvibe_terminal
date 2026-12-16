@@ -50,15 +50,15 @@ final class LinuxPtyExitResult implements TerminalExitResult {
   final int? exitCode;
 }
 
-/// Linux native PTYs via forkpty, kernel PTY master and a real child process.
+/// Shared Linux/macOS POSIX PTY, with the existing Linux-named binding.
 ///
 /// No Flutter, networking, Update Center, Fleet or application responsibilities.
 final class LinuxPtyLibrary implements TerminalBackend {
   LinuxPtyLibrary({String? libraryPath}) : _bindings = _load(libraryPath);
 
   static _LinuxBindings _load(String? libraryPath) {
-    if (!Platform.isLinux) {
-      throw UnsupportedError('Linux PTY is available only on Linux.');
+    if (!Platform.isLinux && !Platform.isMacOS) {
+      throw UnsupportedError('POSIX PTY is available only on Linux/macOS.');
     }
     if (libraryPath == null) return _LinuxBindings.codeAsset();
     if (libraryPath.trim().isEmpty) {
@@ -91,7 +91,7 @@ final class LinuxPtyLibrary implements TerminalBackend {
         out,
       ));
       if (out.value == nullptr) {
-        throw StateError('Linux PTY create returned a null handle.');
+        throw StateError('POSIX PTY create returned a null handle.');
       }
       return LinuxPtySession._(_bindings, out.value);
     } finally {
@@ -202,7 +202,7 @@ final class LinuxPtySession implements TerminalHandle {
   }
 
   void _requireOpen() {
-    if (_closed) throw StateError('Linux PTY session is closed.');
+    if (_closed) throw StateError('POSIX PTY session is closed.');
   }
 }
 
