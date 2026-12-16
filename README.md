@@ -15,30 +15,19 @@ The independent `remvibe_terminal_flutter` package has operator-accepted
 Windows ConPTY and Ubuntu UI-mock viewer behavior. Consumer-specific
 `TerminalHandlerRemote` belongs ONLY to `remvibe_update_center`.
 
-Independent Dart native PTY terminal (Dart 3.10+ / Native Assets): **Windows ConPTY accepted**. **TERM-02A real Linux openpty/Bash backend and isolated native child supervisor implemented on `feature/term-02a-linux-pty`; direct Linux C++ smoke PASS, but final Ubuntu Dart/Flutter acceptance remains PENDING.** See [TERM-02A](docs/continuity/TERM_02A_LINUX_PTY.md).
+Independent Dart native PTY terminal (Dart 3.10+ / Native Assets): Windows x64 ConPTY and Linux x64 openpty previously accepted; **macOS ARM64 native compiled CLI and real PTY acceptance PASS (2026-12-16, UC-DEV-08.2.A.4)**.
 
 - Real interactive PowerShell/CMD/ConPTY sessions (Windows 10 1809+).
 - Raw output stream (`Uint8List`), UTF-8/ANSI/VT interpretation belongs to the caller.
 - Input, resize, Ctrl+C, natural exit code, cancel/close and multiple sessions.
-- Native Win32 job cleanup. No Flutter, RemVibe Networking, Fleet or Update Center dependency.
-- Linux PTY source uses openpty, supervised real Bash/sh (to avoid Dart SIGCHLD child-reaping races), native resize, Ctrl+C, output and true exit status. Dart Native Assets/Ubuntu GUI acceptance is pending; macOS remains unimplemented.
+- Linux/macOS share the POSIX openpty backend and native child supervisor. Darwin-specific socket framing and signal handling preserve the true shell exit status.
+- No Flutter, RemVibe Networking, Fleet or Update Center dependency.
 
+## Native POSIX PTY acceptance
 
-## TERM-02A Linux (feature branch only, live Ubuntu verification pending)
+Linux core acceptance is recorded in [TERM-02A](docs/continuity/TERM_02A_LINUX_PTY.md). For macOS ARM64 the Central CI [Dart CLI macOS ARM64 workflow](https://github.com/nusretm/remvibe_ci/actions/workflows/dart-cli-macos.yml) compiled and ran `tool/term_02a_linux_live_smoke.dart` with Dart 3.14.0 on the self-hosted Mac runner. Use the core package directory, `allow_unlocked=true` (no committed Dart lockfile), and `run_compiled=true`. No Flutter example resolution is required.
 
-On the **single existing core checkout**, use branch
-`feature/term-02a-linux-pty` and run:
-
-```bash
-bash tool/verify_linux.sh
-```
-
-The gate includes `dart pub get`, analyzer, all Dart tests and a **real**
-native Linux Bash PTY multi-handler smoke. `RemVibeTerminal.currentPlatform()`
-selects Windows ConPTY or Linux forkpty automatically. No native backend
-is available yet on macOS. The Flutter Linux real-shell integration is in
-`remvibe_terminal_flutter` branch `feature/term-02b-flutter-linux-real-pty`.
-Do not use the old Ubuntu UI-mock demo as proof of native Linux PTY.
+[Run 49795594483](https://github.com/nusretm/remvibe_ci/actions/runs/49795594483): source `1d41b7f61f5199110dde52ef4fef794ce00966a9`, Central CI `ac7cef0494fbeaae2f38ca070d52edb89616d2f7`, artifact 16996818632. Real dual Bash PTYs, two observers, PID, resize, detach/replay/reattach, Ctrl+C and exit code 7 passed. See [continuity](docs/continuity/CURRENT_TARGET.md). macOS x64, new Windows/Linux regressions, Flutter UI and Update Center remote integration were not tested in this run.
 
 ## Build (Windows x64, MSVC and Dart SDK installed)
 
@@ -147,11 +136,7 @@ DLL copy is needed for normal `dart build cli` deployment.
 DynamicLibrary.codeAsset is deliberately avoided because Dart/Flutter SDK
 availability differs; @Native provides the cross-runner compatibility path.
 
-Native build prerequisites: Windows x64, an installed Visual Studio MSVC C++
-compiler/Windows SDK, and Dart 3.10+. Windows is currently the only PTY
-platform implementation. The hook emits no native code asset on Linux/macOS
-because those adapters do not exist. Dart CI can still analyze/test the
-platform-independent session API.
+Native build prerequisites: Windows x64 with MSVC/Windows SDK, Linux x64 or arm64 with a C++ toolchain, or macOS ARM64 with Apple Clang/Xcode tools. The hook selects the platform library and bundles it as a Native Asset. Linux ARM64 is a build target, not an accepted runtime in this record.
 
 To verify real automatic packaging on Windows:
 
@@ -234,10 +219,7 @@ acceptance is claimed.**
 
 The Dart engine now depends on the internal `TerminalBackend` /
 `TerminalHandle` contract rather than `WindowsConPtyLibrary` directly.
-`RemVibeTerminal.currentPlatform()` selects the OS implementation; only the
-Windows ConPTY adapter exists today, so Linux/macOS throw `UnsupportedError`
-rather than pretending to work. Consumers use the same session API when
-additional platform adapters are implemented.
+`RemVibeTerminal.currentPlatform()` selects Windows ConPTY or the shared Linux/macOS POSIX PTY. Consumers use the same session API. Unsupported platforms still throw `UnsupportedError`.
 
 Windows requires a native DLL at runtime because ConPTY uses native Win32 APIs.
 For a future Windows Update Center Client deployment, include
@@ -247,8 +229,7 @@ Then `RemVibeTerminal.currentPlatform()` loads it automatically from that
 directory. During Flutter Debug or local smoke you may override the location
 with `libraryPath:`. The Client's actual packaging/copy automation is **not
 implemented in this repository yet**; merely adding the Dart dependency does
-not embed a DLL into the Client binary. Linux/macOS will eventually need their
-own native PTY implementations and native artifacts, not a Windows DLL.
+not embed a DLL into the Client binary. Linux/macOS use their own bundled native artifacts, not a Windows DLL.
 
 ## Standalone smoke evidence
 
