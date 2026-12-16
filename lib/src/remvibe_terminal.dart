@@ -38,6 +38,15 @@ final class RemVibeTerminal {
         pollInterval: pollInterval,
       );
     }
+    if (Platform.isMacOS) {
+      if (libraryPaths.isNotEmpty || searchDirectories.isNotEmpty) {
+        throw ArgumentError('macOS accepts only libraryPath as an explicit override.');
+      }
+      return RemVibeTerminal.macos(
+        libraryPath: libraryPath,
+        pollInterval: pollInterval,
+      );
+    }
     throw UnsupportedError('A native PTY backend is not yet available on '
         '${Platform.operatingSystem}.');
   }
@@ -81,6 +90,23 @@ final class RemVibeTerminal {
   }) {
     if (!Platform.isLinux) {
       throw UnsupportedError('Linux PTY is only available on Linux.');
+    }
+    if (pollInterval < const Duration(milliseconds: 1)) {
+      throw ArgumentError.value(pollInterval, 'pollInterval');
+    }
+    return RemVibeTerminal._(
+      LinuxPtyLibrary(libraryPath: libraryPath),
+      pollInterval,
+    );
+  }
+
+  /// macOS ARM64 PTY backend, sharing the existing POSIX binding.
+  factory RemVibeTerminal.macos({
+    String? libraryPath,
+    Duration pollInterval = const Duration(milliseconds: 15),
+  }) {
+    if (!Platform.isMacOS) {
+      throw UnsupportedError('macOS PTY is only available on macOS.');
     }
     if (pollInterval < const Duration(milliseconds: 1)) {
       throw ArgumentError.value(pollInterval, 'pollInterval');
