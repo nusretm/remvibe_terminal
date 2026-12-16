@@ -5,7 +5,11 @@
 #include <fcntl.h>
 #include <new>
 #include <poll.h>
+#ifdef __APPLE__
+#include <util.h>
+#else
 #include <pty.h>
+#endif
 #include <signal.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
@@ -13,12 +17,17 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-// Native Linux PTY. Dart's owning isolate serializes all native operations.
+// Native POSIX PTY (Linux and macOS). Dart's owning isolate serializes all native operations.
 // A PTY child is its own session/process-group leader; a viewer never owns it.
 // Dart's SIGCHLD handler may reap children it did not create. The direct
 // parent of the actual PTY shell is therefore a tiny native supervisor, not
 // the Dart VM. The supervisor reports Bash's true exit code over a socket.
 namespace {
+struct StatusMessage {
+  int kind;
+  int value;
+};
+
 struct Session {
   int master = -1;
   int status_fd = -1;
@@ -26,11 +35,10 @@ struct Session {
   bool exited = false;
   int exit_code = 0;
   bool eof = false;
-};
-
-struct StatusMessage {
-  int kind;
-  int value;
+#ifdef __APPLE__
+  StatusMessage pending{};
+  size_t pending_bytes = 0;
+#endif
 };
 constexpr int kReady = 1;
 constexpr int kExit = 2;
@@ -45,16 +53,40 @@ int child_exit_code(int status) {
 void report(int fd, int kind, int value) {
   const StatusMessage message{kind, value};
   // Do not deliver SIGPIPE if the owning Dart process already closed the PTY.
+#ifdef __APPLE__
+  // Darwin uses a stream socket with SO_NOSIGPIPE. Preserve message framing.
+  const auto* bytes = reinterpret_cast<const char*>(&message);
+  size_t sent = 0;
+  while (sent < sizeof(message)) {
+    const ssize_t n = send(fd, bytes + sent, sizeof(message) - sent, 0);
+    if (n > 0) sent += static_cast<size_t>(n);
+    else if (n < 0 && errno == EINTR) continue;
+    else break;
+  }
+#else
   ssize_t result;
   do {
     result = send(fd, &message, sizeof(message), MSG_NOSIGNAL);
   } while (result < 0 && errno == EINTR);
+#endif
 }
 
 [[noreturn]] void supervise(int master, int slave, int parent_fd,
                             int status_fd, const char* command) {
   close(parent_fd);
   close(master);
+#ifdef __APPLE__
+  // This helper, not the Dart VM, owns waitpid for its shell.
+  struct sigaction action{};
+  action.sa_handler = SIG_DFL;
+  sigemptyset(&action.sa_mask);
+  if (sigaction(SIGCHLD, &action, nullptr) < 0) {
+    report(status_fd, kFailure, errno);
+    close(slave);
+    close(status_fd);
+    _exit(1);
+  }
+#endif
   const pid_t child = fork();
   if (child == 0) {
     close(status_fd);
@@ -117,11 +149,27 @@ int rvterm_linux_create(const char* command, uint16_t columns, uint16_t rows,
   int slave = -1;
   if (openpty(&master, &slave, nullptr, nullptr, &size) < 0) return errno;
   int sockets[2] = {-1, -1};
+#ifdef __APPLE__
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) < 0) {
+#else
   if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sockets) < 0) {
+#endif
     const int error = errno;
     close(slave); close(master);
     return error;
   }
+#ifdef __APPLE__
+  const int no_sigpipe = 1;
+  if (fcntl(sockets[0], F_SETFD, FD_CLOEXEC) < 0 ||
+      fcntl(sockets[1], F_SETFD, FD_CLOEXEC) < 0 ||
+      setsockopt(sockets[1], SOL_SOCKET, SO_NOSIGPIPE,
+                 &no_sigpipe, sizeof(no_sigpipe)) < 0) {
+    const int error = errno;
+    close(sockets[0]); close(sockets[1]);
+    close(slave); close(master);
+    return error;
+  }
+#endif
   const pid_t supervisor = fork();
   if (supervisor < 0) {
     const int error = errno;
@@ -137,7 +185,11 @@ int rvterm_linux_create(const char* command, uint16_t columns, uint16_t rows,
   StatusMessage message{};
   ssize_t received;
   do {
+#ifdef __APPLE__
+    received = recv(sockets[0], &message, sizeof(message), MSG_WAITALL);
+#else
     received = recv(sockets[0], &message, sizeof(message), 0);
+#endif
   } while (received < 0 && errno == EINTR);
   if (received != static_cast<ssize_t>(sizeof(message)) ||
       message.kind != kReady || message.value <= 0) {
@@ -247,7 +299,24 @@ int rvterm_linux_wait(void* handle, uint32_t timeout_ms,
   const uint32_t checks = timeout_ms == 0 ? 1 : (timeout_ms + 9) / 10;
   for (uint32_t i = 0; i < checks; ++i) {
     StatusMessage message{};
+#ifdef __APPLE__
+    auto* bytes = reinterpret_cast<char*>(&s->pending);
+    ssize_t n = recv(s->status_fd, bytes + s->pending_bytes,
+                     sizeof(message) - s->pending_bytes, MSG_DONTWAIT);
+    if (n > 0) {
+      s->pending_bytes += static_cast<size_t>(n);
+      if (s->pending_bytes != sizeof(message)) {
+        // An incomplete stream message stays owned by this session.
+        if (timeout_ms == 0) return 0;
+        continue;
+      }
+      message = s->pending;
+      s->pending_bytes = 0;
+      n = sizeof(message);
+    }
+#else
     const ssize_t n = recv(s->status_fd, &message, sizeof(message), MSG_DONTWAIT);
+#endif
     if (n == static_cast<ssize_t>(sizeof(message))) {
       if (message.kind == kExit) {
         s->exited = true;
