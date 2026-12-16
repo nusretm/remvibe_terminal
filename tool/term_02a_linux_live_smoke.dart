@@ -5,12 +5,13 @@ import 'package:remvibe_terminal/remvibe_terminal.dart';
 
 import 'linux_pty_smoke_output.dart';
 
-/// Real Linux PTY acceptance smoke. Runs Bash, not a simulated event source.
+/// Real Linux/macOS PTY acceptance smoke. Runs Bash, not a simulated event source.
 /// Execute on Ubuntu: dart run tool/term_02a_linux_live_smoke.dart
 Future<void> main() async {
-  if (!Platform.isLinux) {
-    throw UnsupportedError('TERM-02A native smoke requires Linux.');
+  if (!Platform.isLinux && !Platform.isMacOS) {
+    throw UnsupportedError('Native PTY smoke requires Linux or macOS.');
   }
+  final platform = Platform.isMacOS ? 'MACOS' : 'LINUX';
   final engine = RemVibeTerminal.currentPlatform();
   final service = TerminalSessionService.withEngine(
     engine: engine,
@@ -58,18 +59,18 @@ Future<void> main() async {
     if (first.processId == second.processId) {
       throw StateError('Distinct PTYs unexpectedly share one PID.');
     }
-    print('LINUX TWO PTYS / TWO VIEWERS ONE PTY PASS');
+    print('$platform TWO PTYS / TWO VIEWERS ONE PTY PASS');
 
     // Each controlling attachment is separate from any observer registration.
     first.write(utf8.encode('echo RVTERM_PID=\$\$\r'));
     await observerA.waitFor('RVTERM_PID=${first.processId}');
     await observerMirror.waitFor('RVTERM_PID=${first.processId}');
-    print('LINUX NATIVE CHILD PID PASS');
+    print('$platform NATIVE CHILD PID PASS');
 
     first.resize(columns: 101, rows: 39);
     first.write(utf8.encode('stty size\r'));
     await observerA.waitFor('39 101');
-    print('LINUX PTY RESIZE PASS');
+    print('$platform PTY RESIZE PASS');
 
     // Unregistering the mirror does not stop output or the OS process.
     await firstTerminal.unregisterHandler(mirror);
@@ -81,9 +82,9 @@ Future<void> main() async {
       throw StateError('Unregistered mirror received further output.');
     }
     if (!service.contains(first.sessionId)) {
-      throw StateError('Unregister terminated the real Linux PTY.');
+      throw StateError('Unregister terminated the real PTY.');
     }
-    print('LINUX OBSERVER UNREGISTER ISOLATION PASS');
+    print('$platform OBSERVER UNREGISTER ISOLATION PASS');
 
     // Detached output must continue being collected and replayed.
     final before = first.processId;
@@ -94,7 +95,7 @@ Future<void> main() async {
     await Future<void>.delayed(const Duration(milliseconds: 650));
     final reattached = service.attach(first.sessionId);
     if (reattached.processId != before) {
-      throw StateError('Reattach changed Linux shell PID.');
+      throw StateError('Reattach changed shell PID.');
     }
     final lateViewer = _Capture();
     final lateToken = firstTerminal.registerHandler(
@@ -102,7 +103,7 @@ Future<void> main() async {
     );
     subscriptions.add((firstTerminal, lateToken));
     await lateViewer.waitFor('RVTERM_DETACHED_OUTPUT');
-    print('LINUX DETACHED OUTPUT / REPLAY / SAME PID PASS');
+    print('$platform DETACHED OUTPUT / REPLAY / SAME PID PASS');
 
     reattached.write(utf8.encode('sleep 20\r'));
     await Future<void>.delayed(const Duration(milliseconds: 200));
@@ -110,7 +111,7 @@ Future<void> main() async {
     reattached.write(utf8.encode('echo RVTERM_AFTER_CTRL_C\r'));
     await observerA.waitFor('RVTERM_AFTER_CTRL_C',
         timeout: const Duration(seconds: 6));
-    print('LINUX CTRL+C / FOREGROUND SIGNAL PASS');
+    print('$platform CTRL+C / FOREGROUND SIGNAL PASS');
 
     reattached.write(utf8.encode('exit 7\r'));
     final code = await reattached.exitCode.timeout(
@@ -119,10 +120,10 @@ Future<void> main() async {
     if (code != 7) {
       throw StateError('Expected Bash exit code 7, got $code.');
     }
-    print('LINUX NATURAL EXIT CODE 7 PASS');
+    print('$platform NATURAL EXIT CODE 7 PASS');
 
     await second.terminate();
-    print('TERM-02A REAL LINUX PTY / MULTI-HANDLER SMOKE PASS');
+    print('REAL $platform PTY / MULTI-HANDLER SMOKE PASS');
   } finally {
     for (final (terminal, token) in subscriptions) {
       await terminal.unregisterHandler(token);
