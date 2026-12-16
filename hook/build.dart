@@ -1,4 +1,4 @@
-// Dart Native Assets: build Windows ConPTY or real Linux PTY from core source.
+// Dart Native Assets: build Windows ConPTY or POSIX PTY from core source.
 // Platform-specific libraries are bundled by Dart/Flutter build hooks.
 import 'package:code_assets/code_assets.dart';
 import 'package:hooks/hooks.dart';
@@ -11,22 +11,26 @@ Future<void> main(List<String> args) async {
     final target = input.config.code;
     // Each platform builds its own native PTY library as a Dart Code Asset.
     // Do not compile Windows ConPTY sources or link Win32 libs on Linux.
-    if (target.targetOS == OS.linux) {
+    if (target.targetOS == OS.linux || target.targetOS == OS.macOS) {
+      final macos = target.targetOS == OS.macOS;
+      if (macos && target.targetArchitecture != Architecture.arm64) {
+        throw UnsupportedError('macOS PTY supports ARM64 only.');
+      }
       if (target.targetArchitecture != Architecture.x64 &&
           target.targetArchitecture != Architecture.arm64) {
         throw UnsupportedError('Linux PTY supports x64/arm64 only.');
       }
-      final linuxBuilder = CBuilder.library(
-        name: 'remvibe_terminal_linux',
+      final posixBuilder = CBuilder.library(
+        name: macos ? 'remvibe_terminal_macos' : 'remvibe_terminal_linux',
         assetName: 'src/linux/linux_pty.dart',
         sources: ['native/src/platform/linux/remvibe_terminal_linux.cpp'],
         includes: ['native/include'],
         language: Language.cpp,
         std: 'c++17',
-        libraries: ['util'],
+        libraries: macos ? [] : ['util'],
         linkModePreference: LinkModePreference.dynamic,
       );
-      await linuxBuilder.run(input: input, output: output);
+      await posixBuilder.run(input: input, output: output);
       return;
     }
     if (target.targetOS != OS.windows) return;
