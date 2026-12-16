@@ -6,9 +6,9 @@
 extern "C" {
 #endif
 
-// Linux PTY ABI. Return 0 for success; a positive errno for failure.
+// POSIX PTY ABI (Linux and macOS), retaining existing symbol names. Return 0 for success; a positive errno for failure.
 // The returned session is opaque and must be closed exactly once.
-// Linux uses a single nonblocking PTY master and a process-group-owned child.
+// Uses a single nonblocking PTY master and a process-group-owned child.
 int rvterm_linux_create(const char* command, uint16_t columns, uint16_t rows,
                         size_t max_buffer_bytes, void** out_session);
 int rvterm_linux_process_id(void* session, uint32_t* out_pid);
