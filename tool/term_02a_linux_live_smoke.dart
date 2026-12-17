@@ -61,6 +61,21 @@ Future<void> main() async {
     }
     print('$platform TWO PTYS / TWO VIEWERS ONE PTY PASS');
 
+    // A service launch without TERM must still provide a usable PTY type.
+    // Run with env -u TERM to exercise the default; preserve explicit values.
+    final inheritedTerm = Platform.environment['TERM'];
+    final expectedTerm = inheritedTerm == null || inheritedTerm.isEmpty
+        ? 'xterm-256color'
+        : inheritedTerm;
+    first.write(utf8.encode('printf "RVTERM_TERM=%s\\n" "\$TERM"\r'));
+    await observerA.waitFor('RVTERM_TERM=$expectedTerm');
+    print('$platform PTY TERM=$expectedTerm PASS');
+    if (expectedTerm == 'xterm-256color') {
+      first.write(utf8.encode('clear; printf "\\nRVTERM_CLEAR_EXIT=%s\\n" "\$?"\r'));
+      await observerA.waitFor('RVTERM_CLEAR_EXIT=0');
+      print('$platform PTY CLEAR EXIT 0 PASS');
+    }
+
     // Each controlling attachment is separate from any observer registration.
     first.write(utf8.encode('echo RVTERM_PID=\$\$\r'));
     await observerA.waitFor('RVTERM_PID=${first.processId}');

@@ -1,5 +1,22 @@
 # Current target — remvibe_terminal
 
+## 2026-12-17 — POSIX service PTY TERM default
+
+Operator reported `clear` failing with TERM unset in Linux systemd and macOS
+launchd Update Center Client remote terminals and explicitly approved a common
+Terminal correction. The native POSIX backend now sets TERM=xterm-256color
+for missing or empty inherited TERM, via exec of env into the existing shell.
+Explicit TERM is preserved; no parent environment mutation, PID, FFI/ABI,
+Windows ConPTY, service-unit or networking changes. The existing real PTY
+smoke checks the effective TERM and clear exit 0 for xterm-256color.
+Isolated Linux native C++17 test PASS for unset, empty and explicit vt100:
+correct TERM, true shell PID, exit code 7, unchanged parent environment and
+clear exit 0 for the fallback. macOS and Ubuntu compiled Dart/runtime
+product acceptance remain pending. No existing Client binaries
+or services replaced. Distribute with the planned common Deployment
+integration rather than a separate platform release.
+
+
 ## Ubuntu main synchronization + local cleanup — ACCEPTED (2026-11-21)
 
 **Operator Ubuntu execution:** at `/home/remvibe-admin/development/projects/remvibe_terminal`, `fetch --prune` removed stale remote-tracking feature refs and fast-forwarded clean local `main` from `cb0c1b8` to `c36ac4c75787a41829951dada9d6606fb9254dd8`. Exact remote `origin/main` was checked before update. Local `feature/term-02a-linux-pty` at `e415608` was verified an ancestor of `origin/main` and safely removed with `git branch -d`. Final operator status: `## main...origin/main`, no changes, no local feature branches, no stashes. **Ubuntu core local cleanup PASS.**

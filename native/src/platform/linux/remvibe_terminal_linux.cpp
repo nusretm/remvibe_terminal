@@ -2,6 +2,7 @@
 
 #include <cerrno>
 #include <cstdint>
+#include <cstdlib>
 #include <fcntl.h>
 #include <new>
 #include <poll.h>
@@ -72,7 +73,7 @@ void report(int fd, int kind, int value) {
 }
 
 [[noreturn]] void supervise(int master, int slave, int parent_fd,
-                            int status_fd, const char* command) {
+                            int status_fd, const char* command, bool default_term) {
   close(parent_fd);
   close(master);
 #ifdef __APPLE__
@@ -97,7 +98,15 @@ void report(int fd, int kind, int value) {
       _exit(126);
     }
     if (slave > STDERR_FILENO) close(slave);
-    execl("/bin/sh", "sh", "-c", command, static_cast<char*>(nullptr));
+    // The service host may not have a terminal environment at all. Let env
+    // set only the shell's default TERM (without mutating the Dart process).
+    // It execs the shell in place, retaining the PTY's actual process ID.
+    if (default_term) {
+      execl("/usr/bin/env", "env", "TERM=xterm-256color", "/bin/sh",
+            "-c", command, static_cast<char*>(nullptr));
+    } else {
+      execl("/bin/sh", "sh", "-c", command, static_cast<char*>(nullptr));
+    }
     _exit(127);
   }
   close(slave);
@@ -170,6 +179,9 @@ int rvterm_linux_create(const char* command, uint16_t columns, uint16_t rows,
     return error;
   }
 #endif
+  // Read the inherited environment before forking; preserve explicit values.
+  const char* term = std::getenv("TERM");
+  const bool default_term = !term || !*term;
   const pid_t supervisor = fork();
   if (supervisor < 0) {
     const int error = errno;
@@ -178,7 +190,7 @@ int rvterm_linux_create(const char* command, uint16_t columns, uint16_t rows,
     return error;
   }
   if (supervisor == 0) {
-    supervise(master, slave, sockets[0], sockets[1], command);
+    supervise(master, slave, sockets[0], sockets[1], command, default_term);
   }
   close(slave);
   close(sockets[1]);
